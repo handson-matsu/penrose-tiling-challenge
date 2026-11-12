@@ -2,6 +2,7 @@ import {edge,topology,bounds,add,sub,mul,distance,placementOptions,validate,atta
 import {TilingSession,PointerGesture} from './interaction.js';
 import {tileSVG,tilePath,edgePath,createPNG,filename} from './render.js';
 import {sun} from './fixtures/generate.mjs';
+import {serializeProject,readProjectFile,dataFilename} from './project-data.js';
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
 let restored=[];
 try{const data=JSON.parse(localStorage.getItem('penrose-v1')||'[]');if(Array.isArray(data)&&data.length<=5000&&data.every(t=>['thick','thin'].includes(t.type)&&[t.x,t.y,t.angle].every(Number.isFinite)))restored=data;}catch{}
@@ -186,4 +187,39 @@ $('download').onclick=async()=>{
   $('exportStatus').textContent=`${width} × ${height}px のPNGを保存しました。`;
  }catch(error){$('exportStatus').textContent=error.message||'画像を保存できませんでした。';}finally{button.disabled=false;}
 };
+function projectState(){
+ return {tiles:session.tiles,mode:session.strict?'matching':'free',
+  settings:{showArcs:settings.showArcs,color:settings.color,showGuides:settings.showGuides,showAvailable:$('available').checked,background:$('background').value},camera};
+}
+$('dataSave').onclick=()=>{
+ try {
+  const text=serializeProject(projectState()),url=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'}));
+  const link=document.createElement('a');link.href=url;link.download=dataFilename();document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  status('作業データをJSONファイルとして保存しました。');
+ }catch(error){status(error.message||'データを保存できませんでした。',true);}
+};
+let pendingProject=null;
+$('dataLoad').onclick=()=>{$('dataFile').value='';$('dataFile').click();};
+function restoreProject(data){
+ session.set(data.tiles);deleting=false;$('deleteMode').classList.remove('active');$('deleteMode').setAttribute('aria-pressed','false');
+ setMode(data.mode==='matching');Object.assign(settings,data.settings);
+ $('arcs').checked=settings.showArcs;$('colors').checked=settings.color;$('guides').checked=settings.showGuides;
+ $('available').checked=data.settings.showAvailable;$('background').value=settings.background;camera={...data.camera};
+ changed();status(`${data.tiles.length}枚のタイルと表示設定を復元しました。${session.strict&&topo.violations.length?` マッチング違反が${topo.violations.length}辺あります。`:''}`);
+}
+$('dataFile').onchange=async()=>{
+ const file=$('dataFile').files[0];if(!file)return;
+ $('dataLoad').disabled=true;
+ try {
+  const data=await readProjectFile(file);
+  if(session.tiles.length){
+   pendingProject=data;$('replaceDescription').textContent=`現在の${session.tiles.length}枚を、ファイルの${data.tiles.length}枚で置き換えます。モード・表示設定・表示位置も復元します。`;
+   $('replaceDialog').showModal();
+  }else restoreProject(data);
+ }catch(error){status(error.message||'データを読み込めませんでした。',true);}
+ finally{$('dataFile').value='';$('dataLoad').disabled=false;}
+};
+$('replaceConfirm').onclick=()=>{const data=pendingProject;if(!data)return;pendingProject=null;$('replaceDialog').close();restoreProject(data);};
+$('replaceCancel').onclick=()=>{$('replaceDialog').close();};
+$('replaceDialog').addEventListener('close',()=>{pendingProject=null;});
 if(restored.length)fit();schedule();

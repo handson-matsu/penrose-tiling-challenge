@@ -1,5 +1,6 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Penrose browser regression tests</title><style>body{font:16px system-ui;margin:32px;line-height:1.7}li{margin:10px 0}.pass{color:#176638}.fail{color:#b52332}#stage{width:800px;height:600px;max-width:100%;border:1px solid #ddd}</style><h1>ブラウザ回帰テスト</h1><p id="summary">テスト中…</p><ol id="results"></ol><svg id="stage" xmlns="http://www.w3.org/2000/svg"></svg><script type="module">
 import {sun} from '../fixtures/generate.mjs';import {topology,bounds,attach,validate} from '../geometry.js';import {tileSVG,createPNG} from '../render.js';
+import {serializeProject,parseProject,dataFilename} from '../project-data.js';
 const results=document.querySelector('#results');let failures=0,count=0;
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 async function test(name,fn){count++;try{const detail=await fn();const li=document.createElement('li');li.className='pass';li.textContent='PASS '+name+(detail?' — '+detail:'');results.append(li);}catch(e){failures++;const li=document.createElement('li');li.className='fail';li.textContent='FAIL '+name+' — '+e.message;results.append(li);}}
@@ -33,7 +34,7 @@ const iframe=document.createElement('iframe');iframe.title='操作回帰テス�
 // Never navigate this test iframe directly to index.html (that would hit live GAS).
 const appHTML=await (await fetch('../index.html')).text();
 const appBase=new URL('../',location.href).href;
-const counterMock=`<script>window.mockDownloads=[];HTMLAnchorElement.prototype.click=function(){window.mockDownloads.push(this.download);};window.counterRequests=[];window.fetch=(url,options)=>{window.counterRequests.push({url:String(url),options});return Promise.reject(new Error('mock network failure'));};<\/script>`;
+const counterMock=`<script>window.mockDownloads=[];window.mockDownloadURLs=[];HTMLAnchorElement.prototype.click=function(){window.mockDownloads.push(this.download);window.mockDownloadURLs.push(this.href);};window.counterRequests=[];window.fetch=(url,options)=>{window.counterRequests.push({url:String(url),options});return Promise.reject(new Error('mock network failure'));};<\/script>`;
 const fixtureHTML=appHTML.replace('<head>',`<head><base href="${appBase}">${counterMock}`);
 async function loadFixture(){const loaded=new Promise(resolve=>iframe.onload=resolve);iframe.srcdoc=fixtureHTML;if(!iframe.isConnected)document.body.append(iframe);await loaded;}
 await loadFixture();
@@ -114,6 +115,43 @@ try {
   const a=new Uint8Array(await off.blob.arrayBuffer()),b=new Uint8Array(await on.blob.arrayBuffer());check(a.length!==b.length||a.some((v,i)=>v!==b[i]),'PNGに輪郭のON/OFFが反映されない');
   await click('#free');check(doc.querySelector('#guides').disabled&&!doc.querySelector('#guides').checked,'自由モードで使用可能');check(!doc.querySelector('#world [data-rhomb-outline]'),'自由モードに輪郭が残る');
   await click('#strict');check(!doc.querySelector('#guides').disabled&&!doc.querySelector('#guides').checked,'復帰時の状態');
+ });
+ async function loadJSON(text){
+  const input=doc.querySelector('#dataFile');Object.defineProperty(input,'files',{configurable:true,value:[new win.File([text],'project.json',{type:'application/json'})]});
+  await input.onchange();await tick();
+ }
+ let savedProjectText;
+ await test('データ保存: JSONダウンロード・形式・表示設定・カメラ',async()=>{
+  await reset();await pick('thick',0);await boardEdge(0,0);await pick('thin',0);
+  for(const [id,value]of [['arcs',true],['colors',false],['guides',true],['available',false]]){const el=doc.querySelector('#'+id);el.checked=value;el.dispatchEvent(new win.Event('change'));}
+  doc.querySelector('#background').value='transparent';await click('#zoomIn');
+  const board=doc.querySelector('#board');for(const [type,x]of [['pointerdown',300],['pointermove',330],['pointerup',330]])board.dispatchEvent(new win.PointerEvent(type,{pointerId:501,clientX:x,clientY:300,pointerType:'touch',button:0,bubbles:true}));await tick();
+  const before=tileData();await click('#dataSave');check(win.mockDownloads.at(-1)===dataFilename(),'保存名');
+  savedProjectText=await (await fetch(win.mockDownloadURLs.at(-1))).text();const saved=parseProject(savedProjectText);
+  check(JSON.stringify(saved.tiles)===before,'配置の数値が変わる');check(saved.settings.showArcs&&!saved.settings.color&&saved.settings.showGuides&&saved.settings.background==='transparent','表示設定');check(saved.camera.x!==0&&saved.camera.scale>95,'カメラ保存');check(saved.version===1,'バージョン');
+ });
+ await test('データ読込: 置換確認・キャンセル・完全復元・読込後の追加と削除',async()=>{
+  const expected=parseProject(savedProjectText);await click('#free');await click('#deleteMode');
+  const before=tileData(),transform=doc.querySelector('#world').getAttribute('transform');await loadJSON(savedProjectText);
+  check(doc.querySelector('#replaceDialog').open,'置換確認なし');check(tileData()===before&&doc.querySelector('#world').getAttribute('transform')===transform,'確認前に変更');
+  await click('#replaceCancel');check(tileData()===before&&doc.querySelector('#free').getAttribute('aria-pressed')==='true','キャンセルで変更');
+  await loadJSON(savedProjectText);await click('#replaceConfirm');check(!doc.querySelector('#replaceDialog').open,'ダイアログが閉じない');
+  check(tileData()===JSON.stringify(expected.tiles),'配置復元');check(doc.querySelector('#strict').getAttribute('aria-pressed')==='true'&&doc.querySelector('#deleteMode').getAttribute('aria-pressed')==='false','モード復元');
+  check(doc.querySelector('#arcs').checked&&!doc.querySelector('#colors').checked&&doc.querySelector('#guides').checked&&doc.querySelector('#background').value==='transparent','表示設定復元');
+  const board=doc.querySelector('#board'),r=board.getBoundingClientRect(),c=expected.camera;
+  const wanted=`translate(${r.width/2} ${r.height/2}) scale(${c.scale}) translate(${-c.x} ${-c.y})`;check(doc.querySelector('#world').getAttribute('transform')===wanted,'表示位置復元');
+  check(doc.querySelector('#thickCount').textContent==='1'&&doc.querySelector('#thinCount').textContent==='1'&&doc.querySelector('#ratio').textContent==='1.000 : 1','枚数・比');
+  const e=topology(expected.tiles).exposed.find(e=>['thick','thin'].some(type=>[0,1,2,3].some(i=>validate(attach(expected.tiles[e.tile],e.i,type,i),expected.tiles,true).ok)));
+  let choice;for(const type of ['thick','thin'])for(let i=0;i<4;i++)if(validate(attach(expected.tiles[e.tile],e.i,type,i),expected.tiles,true).ok)choice={type,i};
+  await boardEdge(e.tile,e.i);await pick(choice.type,choice.i);check(tileCount()===3,'読込後の追加');await click('#deleteMode');await press('[data-action="delete"][data-tile="1"]');check(tileCount()===2,'読込後の削除');await click('#undo');check(tileCount()===3,'読込後のUndo');await click('#deleteMode');
+ });
+ await test('データ読込: 不正ファイルで配置・表示・履歴を変えない／空の配置へ直接復元',async()=>{
+  const before=tileData(),transform=doc.querySelector('#world').getAttribute('transform'),mode=doc.querySelector('#strict').getAttribute('aria-pressed');
+  for(const text of ['{',JSON.stringify({...parseProject(savedProjectText),version:999}),JSON.stringify({...parseProject(savedProjectText),tiles:[{type:'thin',x:'bad',y:0,angle:0}]})]){
+   await loadJSON(text);check(tileData()===before&&doc.querySelector('#world').getAttribute('transform')===transform,'不正ファイルで変更');check(doc.querySelector('#status').classList.contains('error'),'不正ファイルのエラーなし');check(!doc.querySelector('#replaceDialog').open,'不正ファイルで置換確認');check(doc.querySelector('#strict').getAttribute('aria-pressed')===mode,'不正ファイルでモード変更');
+  }
+  await click('#reset');check(tileCount()===0,'空にできない');await loadJSON(savedProjectText);check(tileCount()===2&&!doc.querySelector('#replaceDialog').open,'空の配置への復元');await click('#undo');check(tileCount()===0,'読込のUndo');await click('#redo');check(tileCount()===2,'読込のRedo');
+  check(win.counterRequests.length===1,'データ保存・読込で追加送信');
  });
  await test('UI: 配置可能辺ON/OFF・穴の境界を含む・400枚以上',async()=>{
   await reset();await pick('thick',0);await click('#free');await boardEdge(0,0);await pick('thick',0);await boardEdge(0,1);await pick('thick',0);await click('#strict');

@@ -16,3 +16,6 @@
 /* Screen-space dashes remain legible at every camera zoom. PNG uses render.js units. */
 #world [data-rhomb-outline]{vector-effect:non-scaling-stroke;stroke-width:1.4px;stroke-dasharray:5 3;pointer-events:none}
 .display-options label:has(input:disabled){opacity:.45;cursor:default}
+
+.actions{flex-wrap:wrap;justify-content:flex-end}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+@media(max-width:720px){.actions #save{margin-left:0}.actions{justify-content:flex-start}.actions #dataSave{margin-left:auto}}
