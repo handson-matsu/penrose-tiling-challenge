@@ -5,7 +5,7 @@ import {TilingSession} from '../interaction.js';
 import {topology,placementOptions,attach} from '../geometry.js';
 import {sun} from '../fixtures/generate.mjs';
 const base={type:'thick',x:0,y:0,angle:0};
-const state=()=>({format:DATA_FORMAT,version:DATA_VERSION,tiles:[{...base}],mode:'matching',settings:{showArcs:true,color:false,showGuides:true,showAvailable:true,background:'transparent'},camera:{x:1.23456789012345,y:-3.141592653589793,scale:37.5}});
+const state=()=>({format:DATA_FORMAT,version:DATA_VERSION,tiles:[{...base}],mode:'matching',settings:{showArcs:true,color:false,colorMode:'monochrome',showGuides:true,showAvailable:true,background:'transparent'},camera:{x:1.23456789012345,y:-3.141592653589793,scale:37.5}});
 test('JSON round trip preserves exact tile doubles, settings and camera, with a version',()=>{
  const s=state();s.tiles=sun(5);const text=serializeProject(s),loaded=parseProject(text);
  assert.deepEqual(loaded,s);assert.equal(loaded.tiles.length,430);assert.equal(topology(loaded.tiles).violations.length,0);
@@ -24,7 +24,7 @@ test('empty, disconnected and matching-invalid work in progress can round trip',
  const s=state();s.mode='free';s.settings.showGuides=false;assert.deepEqual(parseProject(serializeProject(s)),s);
 });
 test('reject malformed JSON, wrong format and unsupported versions',()=>{
- for(const text of ['','{','null','[]',JSON.stringify({...state(),format:'other'}),JSON.stringify({...state(),version:2}),JSON.stringify({...state(),version:'1'})])assert.throws(()=>parseProject(text));
+ for(const text of ['','{','null','[]',JSON.stringify({...state(),format:'other'}),JSON.stringify({...state(),version:999}),JSON.stringify({...state(),version:'1'})])assert.throws(()=>parseProject(text));
  assert.deepEqual(parseProject('\uFEFF'+serializeProject(state())),state());
 });
 test('reject invalid tile fields, nonfinite/huge numbers and excessive counts',()=>{

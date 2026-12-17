@@ -58,7 +58,7 @@ test('4096px image document includes all pieces, margins, mode, arcs, color and 
  for(const background of ['white','transparent'])for(const bumps of [true,false]){
   const r=exportSVG(patch,{background,bumps,showArcs:true,color:false});
   assert.equal(Math.max(r.width,r.height),4096);assert.ok(r.svg.includes('stroke="#247fa8"'));
-  assert.equal(r.svg.includes('<rect'),background==='white');assert.ok(r.svg.includes('#faf9f6'));
+  assert.equal(r.svg.includes('<rect'),background==='white');assert.ok(r.svg.includes('#ffffff'));
   for(const t of patch)for(const p of vertices(t)){assert.ok(p[0]>b.x&&p[0]<b.x+b.w&&p[1]>b.y&&p[1]<b.y+b.h);}
  }
  assert.match(filename(new Date(2026,9,15,22,5,3)),/^penrose-20261015-220503.png$/);

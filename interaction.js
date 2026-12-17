@@ -1,3 +1,4 @@
+import {validTileColor} from './color-modes.js';
 import {attach,analyzePlacement,spatialIndex,History,distance} from './geometry.js';
 
 // The two edge selections are independent. A successful attempt is one history
@@ -11,6 +12,7 @@ export class TilingSession {
  undo(){const ok=this.history.undo();if(ok)this.refresh();return ok;}
  redo(){const ok=this.history.redo();if(ok)this.refresh();return ok;}
  remove(i){if(!this.tiles[i])return false;this.set(this.tiles.filter((_,k)=>k!==i));return true;}
+ paint(i,color){const tile=this.tiles[i];if(!tile||!validTileColor(tile.type,color))return false;const value=color.toUpperCase();if(tile.color===value)return true;this.set(this.tiles.map((t,k)=>k===i?{...t,color:value}:t));return true;}
  chooseBoard(entry){this.failure=null;this.selected={tile:entry.tile,i:entry.i};return this.attempt();}
  choosePalette(type,i){this.failure=null;this.palette={type,i};return this.attempt();}
  attempt(){

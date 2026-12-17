@@ -2,22 +2,24 @@ import {edge,topology,bounds,add,sub,mul,distance,placementOptions,validate,atta
 import {TilingSession,PointerGesture} from './interaction.js';
 import {tileSVG,tilePath,edgePath,createPNG,filename} from './render.js';
 import {sun} from './fixtures/generate.mjs';
+import {TILE_PALETTES,customColor,validTileColor} from './color-modes.js';
 import {serializeProject,readProjectFile,dataFilename} from './project-data.js';
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
 let restored=[];
-try{const data=JSON.parse(localStorage.getItem('penrose-v1')||'[]');if(Array.isArray(data)&&data.length<=5000&&data.every(t=>['thick','thin'].includes(t.type)&&[t.x,t.y,t.angle].every(Number.isFinite)))restored=data;}catch{}
+try{const data=JSON.parse(localStorage.getItem('penrose-v1')||'[]');if(Array.isArray(data)&&data.length<=5000&&data.every(t=>['thick','thin'].includes(t.type)&&[t.x,t.y,t.angle].every(Number.isFinite)&&(t.color===undefined||validTileColor(t.type,t.color))))restored=data;}catch{}
 const session=new TilingSession(restored);
 let topo=topology(session.tiles),camera={x:0,y:0,scale:95},frame=0;
+let paintedTile=null,focusSwatch=null;
 let deleting=false,hoverTile=null,focusedViolation=null;
 let available=null,availabilityGeneration=0,availabilityDone=0;
-const settings={bumps:true,showArcs:false,color:true,showGuides:false,background:'white'};
+const settings={bumps:true,showArcs:false,color:true,colorMode:'basic',showGuides:false,background:'white'};
 const board=$('board'),world=$('world');
 const svgElement=(name,attrs={})=>{const e=document.createElementNS(NS,name);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);return e;};
 function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
 function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error);}
-function clearFeedback(){session.failure=null;focusedViolation=null;}
+function clearFeedback(){paintedTile=null;session.failure=null;focusedViolation=null;}
 function persist(){try{localStorage.setItem('penrose-v1',JSON.stringify(session.tiles));}catch{status('ブラウザへの自動保存ができません。画像を保存してください。',true);}}
-function changed(){topo=topology(session.tiles);focusedViolation=null;hoverTile=null;persist();updateAvailability();schedule();}
+function changed(){paintedTile=null;topo=topology(session.tiles);focusedViolation=null;hoverTile=null;persist();updateAvailability();schedule();}
 function updateAvailability(){
  const generation=++availabilityGeneration;available=null;availabilityDone=0;
  if(!$('available').checked)return;
@@ -59,13 +61,14 @@ function inspectViolation(index){
 function activate(action){
  if(!action)return;
  const kind=action.dataset.action;
+ if(kind==='paint'&&!deleting&&settings.colorMode==='multi'){session.clear();focusedViolation=null;paintedTile=+action.dataset.tile;focusSwatch=customColor(session.tiles[paintedTile]);status('色を選ぶと、この1枚だけを彩色します。');schedule();}
  if(kind==='edge')chooseEdge({tile:+action.dataset.tile,i:+action.dataset.edge});
  if(kind==='violation')inspectViolation(+action.dataset.violation);
  if(kind==='delete'&&deleting){const i=+action.dataset.tile;if(session.remove(i)){changed();status(`${i+1}枚目を削除しました。Undoで戻せます。`);}}
 }
 function draw(){
  cameraTransform();board.classList.toggle('deleting',deleting);
- world.innerHTML=session.tiles.map((t,k)=>`<g data-tile="${k}" ${deleting?`data-action="delete" tabindex="0" role="button" aria-label="${k+1}枚目のタイルを削除"`:''}>${tileSVG(t,{...settings,last:k===session.tiles.length-1})}</g>`).join('');
+ world.innerHTML=session.tiles.map((t,k)=>`<g data-tile="${k}" ${deleting?`data-action="delete" tabindex="0" role="button" aria-label="${k+1}枚目のタイルを削除"`:settings.colorMode==='multi'?`data-action="paint" tabindex="0" role="button" aria-label="${k+1}枚目のタイルを彩色"`:''}>${tileSVG(t,{...settings,last:k===session.tiles.length-1})}</g>`).join('');
  // Clamp only screen-space outlines: zooming out keeps boundaries legible.
  for(const el of world.querySelectorAll('g>path:first-child'))el.style.strokeWidth=Math.max(.018,.7/camera.scale);
  const last=session.tiles.at(-1);if(last)world.append(svgElement('circle',{cx:last.x,cy:last.y,r:.043,class:'latest-marker','pointer-events':'none'}));
@@ -92,6 +95,7 @@ function draw(){
    world.append(line(session.tiles[e.tile],e.existingEdge,'#c42d3c',5),line(candidate,e.candidateEdge,'#c42d3c',4),crossMark(candidate,e.candidateEdge,6));
   }
  }
+ if(settings.colorMode==='multi'&&paintedTile!==null&&session.tiles[paintedTile])world.append(outline(session.tiles[paintedTile],'#8750ce',3));
  if(session.selected)world.append(line(session.tiles[session.selected.tile],session.selected.i,'#8750ce',3));
  if(deleting){if(hoverTile!==null&&session.tiles[hoverTile])world.append(outline(session.tiles[hoverTile],'#c63543',3,'#e14b5733'));}
  else {
@@ -101,14 +105,26 @@ function draw(){
  const thick=session.tiles.filter(t=>t.type==='thick').length,thin=session.tiles.length-thick;
  $('total').innerHTML=session.tiles.length+'<span>枚</span>';$('thickCount').textContent=thick;$('thinCount').textContent=thin;$('ratio').textContent=thin?`${(thick/thin).toFixed(3)} : 1`:'—';
  $('undo').disabled=!session.history.past.length;$('redo').disabled=!session.history.future.length;$('save').disabled=!session.tiles.length;
- $('cancel').hidden=!session.failure&&!session.selected&&!session.palette&&focusedViolation===null;$('emptyNote').hidden=!!session.tiles.length;
+ $('cancel').hidden=!session.failure&&!session.selected&&!session.palette&&focusedViolation===null&&paintedTile===null;$('emptyNote').hidden=!!session.tiles.length;
  $('stepTitle').textContent=deleting?'削除するタイルを選ぶ':!session.tiles.length?'最初の1枚を選ぶ':session.selected?'追加する辺を選ぶ':session.palette?'配置済みの辺を選ぶ':'2つの辺を選んでつなぐ';
  $('stepText').textContent=deleting?'タップで1枚削除。ドラッグは画面移動。':!session.tiles.length?'下の辺をタップすると自動で置かれます。':'どちらの辺を先に選んでも、自動で配置。';
  const count=session.strict?topo.violations.length:0;
  $('violationCount').hidden=!count;$('violationCount').textContent=`× 違反辺 ${count}本 · タップして確認`;
  $('availabilityLegend').hidden=!$('available').checked;
  if($('available').checked)$('availabilityLegend').innerHTML=`緑：次の1枚を配置可能 ／ 赤：候補なし${availabilityDone<topo.exposed.length?'（計算中…）':''}<br><small>局所判定です。無限拡張の保証ではありません。</small>`;
+ drawColorPalette();
  for(const type of ['thick','thin'])drawPalette(type);
+}
+function drawColorPalette(){
+ const visible=settings.colorMode==='multi'&&!deleting;$('colorPalette').hidden=!visible;
+ const tile=visible&&paintedTile!==null?session.tiles[paintedTile]:null,swatches=$('colorSwatches');swatches.replaceChildren();
+ $('paintLabel').textContent=tile?`${paintedTile+1}枚目・${tile.type==='thick'?'太い':'細い'}菱形`:'タイル内部をタップして彩色';
+ if(!tile)return;
+ for(const color of TILE_PALETTES[tile.type]){
+  const button=document.createElement('button');button.type='button';button.style.backgroundColor=color;button.textContent=customColor(tile)===color?'✓':'';
+  button.setAttribute('aria-label',`${color}に彩色`);button.setAttribute('aria-pressed',customColor(tile)===color);
+  button.onclick=()=>{const i=paintedTile;if(session.paint(i,color)){changed();paintedTile=i;focusSwatch=color;status('色を変更しました。Undoで戻せます。');schedule();}};swatches.append(button);if(focusSwatch===color){button.focus({preventScroll:true});focusSwatch=null;}
+ }
 }
 function drawPalette(type){
  const el=$('palette-'+type),t={type,x:0,y:0,angle:0};el.innerHTML=tileSVG(t,settings);
@@ -126,18 +142,18 @@ function drawPalette(type){
  let buttons=el.parentElement.querySelector('.edge-buttons');if(!buttons){buttons=document.createElement('div');buttons.className='edge-buttons';el.parentElement.append(buttons);}buttons.replaceChildren();
  for(let i=0;i<4;i++){const b=document.createElement('button');b.textContent=['①','②','③','④'][i];b.disabled=deleting;b.setAttribute('aria-label',`${type==='thick'?'太い':'細い'}菱形の辺${i+1}を選ぶ`);b.setAttribute('aria-pressed',session.palette?.type===type&&session.palette.i===i);b.onclick=()=>choosePalette(type,i);buttons.append(b);}
 }
-$('cancel').onclick=()=>{session.clear();focusedViolation=null;status('選択とエラー表示を解除しました。');schedule();};
+$('cancel').onclick=()=>{paintedTile=null;session.clear();focusedViolation=null;status('選択とエラー表示を解除しました。');schedule();};
 $('undo').onclick=()=>{if(session.undo()){changed();status('1つ前の状態に戻しました。');}};
 $('redo').onclick=()=>{if(session.redo()){changed();status('操作をやり直しました。');}};
 $('reset').onclick=()=>{if(!session.tiles.length)return;session.set([]);changed();camera={x:0,y:0,scale:95};status('最初から始めます。Undoで作品を戻せます。');};
-$('deleteMode').onclick=()=>{deleting=!deleting;session.clear();focusedViolation=null;hoverTile=null;$('deleteMode').classList.toggle('active',deleting);$('deleteMode').setAttribute('aria-pressed',deleting);status(deleting?'タイルをタップすると削除します。ドラッグは画面移動です。':'2つの辺を選んで配置してください。');schedule();};
+$('deleteMode').onclick=()=>{deleting=!deleting;paintedTile=null;session.clear();focusedViolation=null;hoverTile=null;$('deleteMode').classList.toggle('active',deleting);$('deleteMode').setAttribute('aria-pressed',deleting);status(deleting?'タイルをタップすると削除します。ドラッグは画面移動です。':'2つの辺を選んで配置してください。');schedule();};
 function setMode(value){
  session.strict=value;settings.bumps=value;$('guides').disabled=!value;if(!value){$('guides').checked=false;settings.showGuides=false;}clearFeedback();session.clear();$('strict').classList.toggle('active',value);$('free').classList.toggle('active',!value);$('strict').setAttribute('aria-pressed',value);$('free').setAttribute('aria-pressed',!value);$('modeLabel').textContent=value?'P3 ・ マッチングルールあり':'自由な菱形 ・ マッチングルールなし';
  status(value&&topo.violations.length?`マッチング違反の共有辺が${topo.violations.length}本あります。赤い辺または違反数をタップして確認できます。`:value?'凹凸を合わせて配置します。局所的な一致を判定します。':'辺の一致と重なりだけを判定します。弧の不一致も許可します。',value&&!!topo.violations.length);
  if(value&&topo.violations.length)focusedViolation=0;updateAvailability();schedule();
 }
 $('strict').onclick=()=>setMode(true);$('free').onclick=()=>setMode(false);
-$('arcs').onchange=e=>{settings.showArcs=e.target.checked;schedule();};$('colors').onchange=e=>{settings.color=e.target.checked;schedule();};$('guides').onchange=e=>{settings.showGuides=session.strict&&e.target.checked;e.target.checked=settings.showGuides;schedule();};$('available').onchange=()=>{updateAvailability();schedule();};
+$('arcs').onchange=e=>{settings.showArcs=e.target.checked;schedule();};$('colorMode').onchange=e=>{settings.colorMode=e.target.value;settings.color=settings.colorMode!=='monochrome';paintedTile=null;schedule();};$('guides').onchange=e=>{settings.showGuides=session.strict&&e.target.checked;e.target.checked=settings.showGuides;schedule();};$('available').onchange=()=>{updateAvailability();schedule();};
 $('violationCount').onclick=()=>inspectViolation(focusedViolation===null?0:(focusedViolation+1)%topo.violations.length);
 function fit(){const b=bounds(session.tiles,.5),r=board.getBoundingClientRect();camera.x=b.x+b.w/2;camera.y=b.y+b.h/2;camera.scale=Math.max(8,Math.min(260,(r.width-60)/b.w,(r.height-125)/b.h));schedule();}
 function zoom(factor,anchor){const p=anchor||[camera.x,camera.y],old=camera.scale;camera.scale=Math.min(500,Math.max(8,old*factor));const ratio=old/camera.scale;camera.x=p[0]+(camera.x-p[0])*ratio;camera.y=p[1]+(camera.y-p[1])*ratio;schedule();}
@@ -189,7 +205,7 @@ $('download').onclick=async()=>{
 };
 function projectState(){
  return {tiles:session.tiles,mode:session.strict?'matching':'free',
-  settings:{showArcs:settings.showArcs,color:settings.color,showGuides:settings.showGuides,showAvailable:$('available').checked,background:$('background').value},camera};
+  settings:{showArcs:settings.showArcs,color:settings.color,colorMode:settings.colorMode,showGuides:settings.showGuides,showAvailable:$('available').checked,background:$('background').value},camera};
 }
 $('dataSave').onclick=()=>{
  try {
@@ -203,7 +219,7 @@ $('dataLoad').onclick=()=>{$('dataFile').value='';$('dataFile').click();};
 function restoreProject(data){
  session.set(data.tiles);deleting=false;$('deleteMode').classList.remove('active');$('deleteMode').setAttribute('aria-pressed','false');
  setMode(data.mode==='matching');Object.assign(settings,data.settings);
- $('arcs').checked=settings.showArcs;$('colors').checked=settings.color;$('guides').checked=settings.showGuides;
+ $('arcs').checked=settings.showArcs;$('colorMode').value=settings.colorMode;$('guides').checked=settings.showGuides;
  $('available').checked=data.settings.showAvailable;$('background').value=settings.background;camera={...data.camera};
  changed();status(`${data.tiles.length}枚のタイルと表示設定を復元しました。${session.strict&&topo.violations.length?` マッチング違反が${topo.violations.length}辺あります。`:''}`);
 }

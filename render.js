@@ -1,5 +1,6 @@
 import {vertices,edge,RULES,sub,add,mul,distance,bounds} from './geometry.js';
-export const COLORS={thick:'#edb865',thin:'#8dbfca'};
+import {BASIC_COLORS,tileAppearance} from './color-modes.js';
+export const COLORS=BASIC_COLORS;
 const pt=p=>p.map(x=>+x.toFixed(7)).join(' ');
 // A profile is a deformation of the nominal edge. Its reversal is exactly the
 // same curve for a matching neighbouring edge. No matching logic lives here.
@@ -22,8 +23,9 @@ export function arcs(t){
   return `<path d="M ${pt(a)} A ${r} ${r} 0 0 0 ${pt(b)}" fill="none" stroke="${color}" stroke-width=".035"/>`;
  }).join('');
 }
-export function tileSVG(t,{bumps=true,showArcs=false,color=true,last=false,showGuides=false}={}) {
- return `<path d="${tilePath(t,bumps)}" fill="${color?COLORS[t.type]:'#faf9f6'}" stroke="${last?'#49685b':'#526166'}" stroke-width="${last?.027:.018}" stroke-linejoin="round"/>${bumps&&showGuides?`<path d="${tilePath(t,false)}" data-rhomb-outline="true" fill="none" stroke="#454b50" stroke-width=".022" stroke-dasharray=".066 .044"/>`:''}${showArcs?arcs(t):''}`;
+export function tileSVG(t,{bumps=true,showArcs=false,color=true,last=false,showGuides=false,colorMode}={}) {
+ const appearance=tileAppearance(t,{colorMode,color});
+ return `<path d="${tilePath(t,bumps)}" fill="${appearance.fill}" stroke="${last&&appearance.stroke!=='#000000'?'#49685b':appearance.stroke}" stroke-width="${last?.027:.018}" stroke-linejoin="round"/>${bumps&&showGuides?`<path d="${tilePath(t,false)}" data-rhomb-outline="true" fill="none" stroke="#454b50" stroke-width=".022" stroke-dasharray=".066 .044"/>`:''}${showArcs?arcs(t):''}`;
 }
 export function exportSVG(tiles,settings,violations=[]){
  const b=bounds(tiles,.35),width=b.w>=b.h?4096:Math.max(1,Math.round(4096*b.w/b.h)),height=b.h>=b.w?4096:Math.max(1,Math.round(4096*b.h/b.w));

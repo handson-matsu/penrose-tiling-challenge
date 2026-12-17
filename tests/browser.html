@@ -1,5 +1,6 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Penrose browser regression tests</title><style>body{font:16px system-ui;margin:32px;line-height:1.7}li{margin:10px 0}.pass{color:#176638}.fail{color:#b52332}#stage{width:800px;height:600px;max-width:100%;border:1px solid #ddd}</style><h1>ブラウザ回帰テスト</h1><p id="summary">テスト中…</p><ol id="results"></ol><svg id="stage" xmlns="http://www.w3.org/2000/svg"></svg><script type="module">
 import {sun} from '../fixtures/generate.mjs';import {topology,bounds,attach,validate} from '../geometry.js';import {tileSVG,createPNG} from '../render.js';
+import {TILE_PALETTES,BASIC_COLORS} from '../color-modes.js';
 import {serializeProject,parseProject,dataFilename} from '../project-data.js';
 const results=document.querySelector('#results');let failures=0,count=0;
 const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -116,6 +117,37 @@ try {
   await click('#free');check(doc.querySelector('#guides').disabled&&!doc.querySelector('#guides').checked,'自由モードで使用可能');check(!doc.querySelector('#world [data-rhomb-outline]'),'自由モードに輪郭が残る');
   await click('#strict');check(!doc.querySelector('#guides').disabled&&!doc.querySelector('#guides').checked,'復帰時の状態');
  });
+ await test('色モード: 初期基本色、種類ごと5色、個別変更、モード往復、Undo/Redo',async()=>{
+  await reset();doc.querySelector('#colorMode').value='basic';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();
+  check(doc.querySelector('#colorPalette').hidden,'基本色でパレット表示');await pick('thick',0);await boardEdge(0,0);await pick('thin',0);
+  const geometry=JSON.parse(tileData()).map(({type,x,y,angle})=>({type,x,y,angle}));
+  const setColorMode=async mode=>{doc.querySelector('#colorMode').value=mode;doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();};
+  await setColorMode('multi');await press('[data-action="paint"][data-tile="0"]');
+  check(doc.querySelectorAll('#colorSwatches button').length===5,'太い5色');check([...doc.querySelectorAll('#colorSwatches button')].map(b=>b.getAttribute('aria-label')).join('|')===TILE_PALETTES.thick.map(c=>c+'に彩色').join('|'),'太い配色');
+  await click('#colorSwatches button:last-child');check(JSON.parse(tileData())[0].color==='#B96524','太い個別色');check(doc.querySelector('#colorSwatches [aria-pressed="true"]').getAttribute('aria-label')==='#B96524に彩色','選択色表示');
+  await press('[data-action="paint"][data-tile="1"]');check([...doc.querySelectorAll('#colorSwatches button')].map(b=>b.getAttribute('aria-label')).join('|')===TILE_PALETTES.thin.map(c=>c+'に彩色').join('|'),'細い配色');await click('#colorSwatches button:last-child');check(JSON.parse(tileData())[1].color==='#254B80','細い個別色');
+  await click('#undo');check(JSON.parse(tileData())[1].color===undefined,'色Undo');await click('#redo');check(JSON.parse(tileData())[1].color==='#254B80','色Redo');
+  const colored=tileData();await setColorMode('basic');check(doc.querySelector('#colorPalette').hidden,'基本色でパレット');check(doc.querySelector('#world g[data-tile="0"]>path').getAttribute('fill')===BASIC_COLORS.thick,'基本色');
+  await setColorMode('monochrome');for(const p of doc.querySelectorAll('#world g[data-tile]>path:first-child'))check(p.getAttribute('fill')==='#ffffff'&&p.getAttribute('stroke')==='#000000','白黒の描画');
+  await setColorMode('multi');check(doc.querySelector('#world g[data-tile="0"]>path').getAttribute('fill')==='#B96524','彩色復元');check(tileData()===colored,'モードで色データが変化');
+  check(JSON.stringify(JSON.parse(tileData()).map(({type,x,y,angle})=>({type,x,y,angle})))===JSON.stringify(geometry),'彩色で幾何が変化');
+  // A touch drag beginning on a paintable tile still pans and never paints/selects.
+  await click('#cancel');const board=doc.querySelector('#board'),target=doc.querySelector('[data-action="paint"]'),before=doc.querySelector('#world').getAttribute('transform');
+  for(const [type,x]of [['pointerdown',350],['pointermove',390],['pointerup',390]])(type==='pointerdown'?target:board).dispatchEvent(new win.PointerEvent(type,{pointerId:701,clientX:x,clientY:350,pointerType:'touch',button:0,bubbles:true}));await tick();
+  check(tileData()===colored&&doc.querySelector('#world').getAttribute('transform')!==before,'多色のドラッグ');check(doc.querySelectorAll('#colorSwatches button').length===0,'ドラッグで彩色選択');
+  await boardEdge(0,1);await pick('thin',2);check(tileCount()===3,'多色で辺接続が動かない');
+  await click('#dataSave');const saved=parseProject(await(await fetch(win.mockDownloadURLs.at(-1))).text());check(saved.settings.colorMode==='multi'&&saved.tiles[0].color==='#B96524'&&saved.tiles[1].color==='#254B80','JSONの色');
+  doc.querySelector('#colorMode').value='basic';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();
+ });
+ await test('色モード: PNGの塗り画素・黒い輪郭を実デコードで検査',async()=>{
+  const tile={type:'thick',x:0,y:0,angle:0,color:'#B96524'};
+  for(const [mode,rgb]of [['basic',[237,184,101]],['multi',[185,101,36]],['monochrome',[255,255,255]]]){
+   const {blob,width,height}=await createPNG([tile],{bumps:true,showArcs:false,colorMode:mode,background:'transparent'}),url=URL.createObjectURL(blob),image=new Image();
+   try{await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});const c=document.createElement('canvas');c.width=width;c.height=height;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const center=[...ctx.getImageData(Math.floor(width/2),Math.floor(height/2),1,1).data];check(center.slice(0,3).join(',')===rgb.join(',')&&center[3]===255,'PNGの色 '+mode);
+    if(mode==='monochrome'){const pixels=ctx.getImageData(0,0,width,height).data;let black=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]===0&&pixels[i+1]===0&&pixels[i+2]===0&&pixels[i+3]===255)black++;check(black>100,'PNGの黒い輪郭');}c.width=c.height=1;
+   }finally{URL.revokeObjectURL(url);}
+  }
+ });
  async function loadJSON(text){
   const input=doc.querySelector('#dataFile');Object.defineProperty(input,'files',{configurable:true,value:[new win.File([text],'project.json',{type:'application/json'})]});
   await input.onchange();await tick();
@@ -123,12 +155,14 @@ try {
  let savedProjectText;
  await test('データ保存: JSONダウンロード・形式・表示設定・カメラ',async()=>{
   await reset();await pick('thick',0);await boardEdge(0,0);await pick('thin',0);
-  for(const [id,value]of [['arcs',true],['colors',false],['guides',true],['available',false]]){const el=doc.querySelector('#'+id);el.checked=value;el.dispatchEvent(new win.Event('change'));}
+  doc.querySelector('#colorMode').value='multi';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();await press('[data-action="paint"][data-tile="0"]');await click('#colorSwatches button:last-child');
+  for(const [id,value]of [['arcs',true],['guides',true],['available',false]]){const el=doc.querySelector('#'+id);el.checked=value;el.dispatchEvent(new win.Event('change'));}
+  doc.querySelector('#colorMode').value='monochrome';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));
   doc.querySelector('#background').value='transparent';await click('#zoomIn');
   const board=doc.querySelector('#board');for(const [type,x]of [['pointerdown',300],['pointermove',330],['pointerup',330]])board.dispatchEvent(new win.PointerEvent(type,{pointerId:501,clientX:x,clientY:300,pointerType:'touch',button:0,bubbles:true}));await tick();
   const before=tileData();await click('#dataSave');check(win.mockDownloads.at(-1)===dataFilename(),'保存名');
   savedProjectText=await (await fetch(win.mockDownloadURLs.at(-1))).text();const saved=parseProject(savedProjectText);
-  check(JSON.stringify(saved.tiles)===before,'配置の数値が変わる');check(saved.settings.showArcs&&!saved.settings.color&&saved.settings.showGuides&&saved.settings.background==='transparent','表示設定');check(saved.camera.x!==0&&saved.camera.scale>95,'カメラ保存');check(saved.version===1,'バージョン');
+  check(JSON.stringify(saved.tiles)===before,'配置の数値が変わる');check(saved.settings.showArcs&&!saved.settings.color&&saved.settings.showGuides&&saved.settings.background==='transparent','表示設定');check(saved.camera.x!==0&&saved.camera.scale>95,'カメラ保存');check(saved.version===2,'バージョン');
  });
  await test('データ読込: 置換確認・キャンセル・完全復元・読込後の追加と削除',async()=>{
   const expected=parseProject(savedProjectText);await click('#free');await click('#deleteMode');
@@ -136,8 +170,8 @@ try {
   check(doc.querySelector('#replaceDialog').open,'置換確認なし');check(tileData()===before&&doc.querySelector('#world').getAttribute('transform')===transform,'確認前に変更');
   await click('#replaceCancel');check(tileData()===before&&doc.querySelector('#free').getAttribute('aria-pressed')==='true','キャンセルで変更');
   await loadJSON(savedProjectText);await click('#replaceConfirm');check(!doc.querySelector('#replaceDialog').open,'ダイアログが閉じない');
-  check(tileData()===JSON.stringify(expected.tiles),'配置復元');check(doc.querySelector('#strict').getAttribute('aria-pressed')==='true'&&doc.querySelector('#deleteMode').getAttribute('aria-pressed')==='false','モード復元');
-  check(doc.querySelector('#arcs').checked&&!doc.querySelector('#colors').checked&&doc.querySelector('#guides').checked&&doc.querySelector('#background').value==='transparent','表示設定復元');
+  check(tileData()===JSON.stringify(expected.tiles),'配置復元');check(expected.tiles[0].color==='#B96524','色データ復元');check(doc.querySelector('#strict').getAttribute('aria-pressed')==='true'&&doc.querySelector('#deleteMode').getAttribute('aria-pressed')==='false','モード復元');
+  check(doc.querySelector('#arcs').checked&&doc.querySelector('#colorMode').value==='monochrome'&&doc.querySelector('#guides').checked&&doc.querySelector('#background').value==='transparent','表示設定復元');
   const board=doc.querySelector('#board'),r=board.getBoundingClientRect(),c=expected.camera;
   const wanted=`translate(${r.width/2} ${r.height/2}) scale(${c.scale}) translate(${-c.x} ${-c.y})`;check(doc.querySelector('#world').getAttribute('transform')===wanted,'表示位置復元');
   check(doc.querySelector('#thickCount').textContent==='1'&&doc.querySelector('#thinCount').textContent==='1'&&doc.querySelector('#ratio').textContent==='1.000 : 1','枚数・比');
@@ -151,7 +185,7 @@ try {
    await loadJSON(text);check(tileData()===before&&doc.querySelector('#world').getAttribute('transform')===transform,'不正ファイルで変更');check(doc.querySelector('#status').classList.contains('error'),'不正ファイルのエラーなし');check(!doc.querySelector('#replaceDialog').open,'不正ファイルで置換確認');check(doc.querySelector('#strict').getAttribute('aria-pressed')===mode,'不正ファイルでモード変更');
   }
   await click('#reset');check(tileCount()===0,'空にできない');await loadJSON(savedProjectText);check(tileCount()===2&&!doc.querySelector('#replaceDialog').open,'空の配置への復元');await click('#undo');check(tileCount()===0,'読込のUndo');await click('#redo');check(tileCount()===2,'読込のRedo');
-  check(win.counterRequests.length===1,'データ保存・読込で追加送信');
+  check(win.counterRequests.length===1,'データ保存・読込で追加送信');doc.querySelector('#colorMode').value='multi';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();check(doc.querySelector('#world g[data-tile="0"]>path').getAttribute('fill')==='#B96524','読み込んだ個別色の描画');doc.querySelector('#colorMode').value='basic';doc.querySelector('#colorMode').dispatchEvent(new win.Event('change'));await tick();
  });
  await test('UI: 配置可能辺ON/OFF・穴の境界を含む・400枚以上',async()=>{
   await reset();await pick('thick',0);await click('#free');await boardEdge(0,0);await pick('thick',0);await boardEdge(0,1);await pick('thick',0);await click('#strict');
